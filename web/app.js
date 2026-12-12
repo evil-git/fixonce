@@ -34,8 +34,18 @@ async function api(path, data){
 function hero(title, description, action=""){
   return `<div class="hero"><div><div class="crumb">${icon("building")} Residence operations</div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
 }
+function locationLabel(item){
+  const parts=[item.block];
+  if(item.scope==="Whole block") parts.push("Whole block");
+  else {
+    if(item.wing) parts.push(item.wing+" wing");
+    if(item.scope==="Whole wing") parts.push("Whole wing");
+    else if(item.floor) parts.push(item.floor==="Ground"?"Ground floor":"Floor "+item.floor);
+  }
+  return esc(parts.join(" · "));
+}
 function row(c){
-  return `<button class="incident" data-case="${c.id}">${tile(c.category,palette[c.category])}<span class="maincopy"><span class="id">${id(c.id)} · ${esc(c.category)}</span><span class="rowtitle">${esc(c.title)}</span><span class="meta">${esc(c.block)} · ${c.reports} report${c.reports===1?"":"s"}</span></span>${badge(c.status)}</button>`;
+  return `<button class="incident" data-case="${c.id}">${tile(c.category,palette[c.category])}<span class="maincopy"><span class="id">${id(c.id)} · ${esc(c.category)}</span><span class="rowtitle">${esc(c.title)}</span><span class="meta">${locationLabel(c)} · ${c.reports} report${c.reports===1?"":"s"}</span></span>${badge(c.status)}</button>`;
 }
 function renderRows(){
   const query=search.trim().toLowerCase();
@@ -74,7 +84,7 @@ function newReport(){
   modal("Student report","Report an issue",`<p class="helper">Describe the fault and its location. Confirmed incident details are visible on the board. Leave out names and phone numbers.</p>
   <form id="report" class="stack"><div class="two"><label class="field">Hostel block<select required name="block"><option value="">Choose block</option>${opts(board.blocks)}</select></label>
   <label class="field">Category<select required name="category"><option value="">Choose category</option>${opts(board.categories)}</select></label></div>
-  <label class="field">Short title<input required minlength="4" maxlength="100" name="title" placeholder="e.g. Dry taps in east washrooms"></label>
+  <div class="two"><label class="field">Wing<select name="wing"><option value="">Unspecified</option>${opts(board.wings)}</select></label><label class="field">Floor<select name="floor"><option value="">Unspecified</option>${opts(board.floors)}</select></label></div><label class="field">Short title<input required minlength="4" maxlength="100" name="title" placeholder="e.g. Dry taps in east washrooms"></label>
   <label class="field">Details<textarea required minlength="5" maxlength="1000" name="description" placeholder="Where did it happen? What did you notice?"></textarea></label>
   <div class="error" role="alert"></div><div class="actions end"><button type="button" class="plain" data-close>Cancel</button><button class="btn">Submit report</button></div></form>`);
   submit("#report",async data=>{
@@ -90,13 +100,13 @@ function timeline(c){
 async function openCase(n){
   const c=await api("/api/incidents/"+n);
   const edit=page==="warden" && !!warden;
-  modal(id(c.id)+" · "+c.category,c.title,`${badge(c.status)} <span class="meta">${esc(c.block)} · ${c.reports} linked report${c.reports===1?"":"s"}</span><p class="prose">${esc(c.description)}</p>
-  ${edit?`<form class="stack" id="update"><h3 class="subhead">Post a repair update</h3><label class="field">Status<select name="status">${opts(board.statuses,c.status)}</select></label><label class="field">Repair note<textarea name="note" required minlength="3" maxlength="400"></textarea></label><div class="error" role="alert"></div><button class="btn">Post update</button></form>`:""}${timeline(c)}`);
+  modal(id(c.id)+" · "+c.category,c.title,`${badge(c.status)} <span class="meta">${locationLabel(c)} · ${c.reports} linked report${c.reports===1?"":"s"}</span><p class="prose">${esc(c.description)}</p>
+  ${edit?`<form class="stack" id="update"><h3 class="subhead">Post a repair update</h3><label class="field">Status<select name="status">${opts(board.statuses,c.status)}</select></label><label class="field">Affected area<select name="scope">${opts(board.scopes.filter(v=>v!=="Whole wing"||c.wing),c.scope)}</select></label><label class="field">Repair note<textarea name="note" required minlength="3" maxlength="400"></textarea></label><div class="error" role="alert"></div><button class="btn">Post update</button></form>`:""}${timeline(c)}`);
   if(edit)submit("#update",async d=>{await api("/api/warden/incidents/"+n+"/updates",{...d,previous:c.status});dialog.close();await refresh();toast("Repair update posted.");});
 }
 async function showTracking(code){
   const {report:r,incident:c}=await api("/api/track",{code});
-  modal("Report tracking · "+code,r.title,`${badge(c?c.status:"Awaiting review")} <span class="meta">${esc(r.block)} · ${esc(r.category)}</span>
+  modal("Report tracking · "+code,r.title,`${badge(c?c.status:"Awaiting review")} <span class="meta">${locationLabel(r)} · ${esc(r.category)}</span>
     <p class="prose">${esc(r.description)}</p><p class="meta">Reported ${date(r.created)}</p>
     ${c?`<hr class="muteline"><div class="eyebrow">Linked repair · ${id(c.id)}</div><h3>${esc(c.title)}</h3>${timeline(c)}`:'<p class="helper">Your report is waiting for a warden to review it.</p>'}
     <button class="plain" data-track="${esc(code)}">Refresh status</button>`);
@@ -116,7 +126,7 @@ function login(){
 function desk(reports){
   main.innerHTML=hero("Warden desk","Review incoming reports, link duplicates, and publish repair updates.",'<button class="plain" data-lock>Lock desk</button>')+
     `<div class="layout"><section class="panel"><div class="pad section-head"><div class="group"><h2>Review queue</h2><span class="counter">${reports.length}</span></div><button class="linkbtn" data-refresh>Refresh</button></div>
-    ${reports.map(r=>`<article class="reviewcard"><div class="id">REPORT ${r.id} · ${esc(r.block)} · ${esc(r.category)}</div><h3>${esc(r.title)}</h3><p class="prose">${esc(r.description)}</p><span class="meta">${date(r.created)}</span>
+    ${reports.map(r=>`<article class="reviewcard"><div class="id">REPORT ${r.id} · ${locationLabel(r)} · ${esc(r.category)}</div><h3>${esc(r.title)}</h3><p class="prose">${esc(r.description)}</p><span class="meta">${date(r.created)}</span>
     ${r.matches.map(m=>{const c=board.incidents.find(x=>x.id===m.incident_id);return `<div class="match"><div class="eyebrow">Suggested incident</div><button class="linkbtn" data-case="${m.incident_id}">${id(m.incident_id)} · ${esc(c?.title||"View incident")}</button><p class="meta">${esc(m.reason)} · Same block and category</p><button class="soft" data-review="${r.id}" data-target="${m.incident_id}">Link to ${id(m.incident_id)}</button></div>`;}).join("")||'<p class="helper">No recent incident met the matching rules.</p>'}
     <button class="plain spaced" data-review="${r.id}" data-target="">Open separate incident</button></article>`).join("")||'<div class="reviewcard">All reports reviewed.</div>'}</section>
     <section class="panel"><div class="pad"><h2>Manage repairs</h2><p class="helper">Select an incident to post an update.</p></div><div class="rows">${board.incidents.map(row).join("")||'<p class="empty">Reviewed incidents appear here.</p>'}</div></section></div>`;

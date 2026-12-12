@@ -48,6 +48,7 @@ class handler(Handler):
                         raise
                     store.init(db_path)
                 with store.connection(db_path, writing) as db:
+                    store.migrate_locations(db)
                     result = self.route(db, path, data)
                 if not writing and etag:
                     return result

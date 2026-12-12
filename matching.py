@@ -32,6 +32,12 @@ def suggest(report, incidents, now):
         if (case["block"] != report["block"] or case["category"] != report["category"]
                 or case["status"] == "Resolved" or age > WINDOW_HOURS * 3600):
             continue
+        if case["scope"] != "Whole block":
+            if report["wing"] and case["wing"] and report["wing"] != case["wing"]:
+                continue
+            if (case["scope"] == "Reported location" and report["floor"] and case["floor"]
+                    and report["floor"] != case["floor"]):
+                continue
         other, other_symptoms = features(case["title"] + " " + case["description"])
         common = words & other
         same = symptoms & other_symptoms

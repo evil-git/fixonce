@@ -35,3 +35,7 @@ Two different faults in one block can still sound similar. The suggested match i
 > When a hostel loses its water supply, several students may report the same fault in different words. FixOnce suggests which reports refer to the same repair. The warden confirms the match, posts one update, and everyone linked to that repair can follow it with a tracking code.
 
 The hosted demo uses a shared warden key and is intended for sample data. On Vercel, configure `FIXONCE_WARDEN_KEY` as a sensitive production variable and connect a private Blob store that provides `BLOB_READ_WRITE_TOKEN`.
+
+## Matching by wing and floor
+
+Students can optionally select a wing and floor. A repair starts at the reported location. Warden desk lets the warden change the affected area when posting an update. A whole-wing repair can match reports from other floors in that wing. A whole-block repair can match other wings in the same block. Older reports retain their tracking codes and use the location details available when they were submitted.

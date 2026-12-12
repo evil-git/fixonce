@@ -31,6 +31,21 @@ def connection(path, write=False):
         db.close()
 
 
+WINGS = ("East", "West", "North", "South")
+FLOORS = ("Ground", "1", "2", "3", "4", "5")
+SCOPES = ("Reported location", "Whole wing", "Whole block")
+
+
+def migrate_locations(db):
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 1:
+        return
+    for table in ("reports", "incidents"):
+        for field in ("wing", "floor"):
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
+    db.execute("ALTER TABLE incidents ADD COLUMN scope TEXT NOT NULL DEFAULT 'Reported location'")
+    db.execute("PRAGMA user_version=1")
+
+
 def timestamp():
     return int(time.time())
 
@@ -47,7 +62,10 @@ def fields(data):
     description = required(data, "description", 5, 1000)
     if data.get("block") not in BLOCKS or data.get("category") not in CATEGORIES:
         raise Problem("Choose a listed block and category.")
-    return title, description, data["block"], data["category"]
+    wing, floor = data.get("wing", ""), data.get("floor", "")
+    if wing not in ("", *WINGS) or floor not in ("", *FLOORS):
+        raise Problem("Choose a listed wing and floor.")
+    return title, description, data["block"], data["category"], wing, floor
 
 
 def init(path, demo=True):
@@ -57,6 +75,7 @@ def init(path, demo=True):
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(schema)
     with connection(path, True) as db:
+        migrate_locations(db)
         if db.execute("SELECT 1 FROM settings WHERE name='initialized'").fetchone():
             return
         db.execute("INSERT INTO settings VALUES ('initialized')")
@@ -89,7 +108,7 @@ def board(db):
         FROM updates u JOIN incidents i ON i.id=u.incident_id ORDER BY u.created DESC,u.id DESC LIMIT 6""")
     return {"incidents": cases(db), "activity": [dict(row) for row in activity],
             "pending": db.execute("SELECT count(*) FROM reports WHERE incident_id IS NULL").fetchone()[0],
-            "blocks": BLOCKS, "categories": CATEGORIES, "statuses": STATUSES}
+            "blocks": BLOCKS, "categories": CATEGORIES, "statuses": STATUSES, "wings": WINGS, "floors": FLOORS, "scopes": SCOPES}
 
 
 def add_report(db, data, created=None):
@@ -97,17 +116,17 @@ def add_report(db, data, created=None):
     key = required(data, "request_key", 32, 80)
     existing = db.execute("SELECT * FROM reports WHERE request_key=?", (key,)).fetchone()
     if existing:
-        if tuple(existing[k] for k in ("title","description","block","category")) != values:
+        if tuple(existing[k] for k in ("title","description","block","category","wing","floor")) != values:
             raise Problem("This submission key has already been used.", 409)
         return {"code": existing["code"], "id": existing["id"]}
     code = secrets.token_hex(6).upper()
-    cursor = db.execute("""INSERT INTO reports(title,description,block,category,created,code,request_key)
-        VALUES(?,?,?,?,?,?,?)""", (*values, timestamp() if created is None else created, code, key))
+    cursor = db.execute("""INSERT INTO reports(title,description,block,category,wing,floor,created,code,request_key)
+        VALUES(?,?,?,?,?,?,?,?,?)""", (*values, timestamp() if created is None else created, code, key))
     return {"code": code, "id": cursor.lastrowid}
 
 
 def track(db, code):
-    row = db.execute("""SELECT id,title,description,block,category,created,incident_id
+    row = db.execute("""SELECT id,title,description,block,category,wing,floor,created,incident_id
         FROM reports WHERE code=?""", (code.strip().upper(),)).fetchone()
     if not row:
         raise Problem("No report found. Check the 12-character tracking code.", 404)
@@ -116,7 +135,7 @@ def track(db, code):
 
 def queue(db):
     available = cases(db)
-    pending = db.execute("""SELECT id,title,description,block,category,created
+    pending = db.execute("""SELECT id,title,description,block,category,wing,floor,created
                             FROM reports WHERE incident_id IS NULL ORDER BY created,id""")
     return [{**dict(r), "matches": suggest(r, available, timestamp())} for r in pending]
 
@@ -129,8 +148,8 @@ def review(db, report_id, target, when=None):
         raise Problem("Another review already processed this report. Refresh the queue.", 409)
     now = timestamp() if when is None else when
     if target is None:
-        target = db.execute("""INSERT INTO incidents(title,description,block,category,status,updated)
-            VALUES(?,?,?,?,'Open',?)""", (r["title"],r["description"],r["block"],r["category"],now)).lastrowid
+        target = db.execute("""INSERT INTO incidents(title,description,block,category,wing,floor,status,updated)
+            VALUES(?,?,?,?,?,?,'Open',?)""", (r["title"],r["description"],r["block"],r["category"],r["wing"],r["floor"],now)).lastrowid
         status, note = "Open", "Incident opened after review."
     else:
         if type(target) is not int or target not in {m["incident_id"] for m in suggest(r, cases(db), now)}:
@@ -152,7 +171,12 @@ def update(db, case_id, data, when=None):
     if data.get("previous") != case["status"]:
         raise Problem("The status changed in another window. Reopen the incident.", 409)
     now = timestamp() if when is None else when
-    db.execute("UPDATE incidents SET status=?, updated=? WHERE id=?", (status,now,case_id))
+    scope = data.get("scope", case["scope"])
+    if scope not in SCOPES or (scope == "Whole wing" and not case["wing"]):
+        raise Problem("Choose a valid repair scope.")
+    if scope != case["scope"]:
+        note = f"{note} (Scope: {scope}.)"
+    db.execute("UPDATE incidents SET status=?, scope=?, updated=? WHERE id=?", (status,scope,now,case_id))
     db.execute("INSERT INTO updates(incident_id,status,note,created) VALUES(?,?,?,?)", (case_id,status,note,now))
 
 
