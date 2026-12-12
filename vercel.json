@@ -1,0 +1,13 @@
+{
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "{web/**,schema.sql}",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {"source": "/", "destination": "/api/index"},
+    {"source": "/api/:path*", "destination": "/api/index"},
+    {"source": "/:asset(app.js|style.css|icon.svg)", "destination": "/api/index"}
+  ]
+}
