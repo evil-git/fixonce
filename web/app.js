@@ -2,7 +2,15 @@
 const $ = selector => document.querySelector(selector);
 const main = $("#main"), dialog = $("#dialog");
 let board, page = "board", search = "", block = "", statusFilter = "", loadNumber = 0;
-let warden = sessionStorage.getItem("fixonce.warden") || "";
+let warden = "";
+try { warden = sessionStorage.getItem("fixonce.warden") || ""; }
+catch { /* Storage can be blocked. Keep this session in memory. */ }
+function saveSession(){
+  try {
+    if(warden) sessionStorage.setItem("fixonce.warden",warden);
+    else sessionStorage.removeItem("fixonce.warden");
+  } catch { /* The in-memory key still works until reload. */ }
+}
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const id = n => "FX-" + String(n).padStart(3, "0");
 const date = ts => new Date(ts * 1000).toLocaleString([], {day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
@@ -77,8 +85,21 @@ function modal(label,title,body){
   $("#dialog-body").innerHTML=`<div class="modalhead"><div><div class="eyebrow">${esc(label)}</div><h2 id="dialog-title">${esc(title)}</h2></div><button class="iconbtn" data-close aria-label="Close dialog">${icon("close")}</button></div><div class="body">${body}</div>`;
   if(!dialog.open) dialog.showModal();
 }
-function trackList(){try{return JSON.parse(localStorage.getItem("fixonce.receipts")||"[]");}catch{return [];}}
-function remember(code,title){try{localStorage.setItem("fixonce.receipts",JSON.stringify([{code,title},...trackList().filter(r=>r.code!==code)].slice(0,30)));}catch{/* The code can still be saved manually. */}}
+function trackList(){
+  try {
+    const entries=JSON.parse(localStorage.getItem("fixonce.receipts") || "[]");
+    if(!Array.isArray(entries))return [];
+    return entries.filter(r=>typeof r?.code==="string" && /^[A-F0-9]{12}$/i.test(r.code)
+      && typeof r.title==="string").slice(0,30);
+  } catch { return []; }
+}
+function remember(code,title){
+  try {
+    const receipts=[{code,title},...trackList().filter(r=>r.code!==code)];
+    localStorage.setItem("fixonce.receipts",JSON.stringify(receipts.slice(0,30)));
+    return true;
+  } catch { return false; }
+}
 function newReport(){
   const key=crypto.randomUUID();
   modal("Student report","Report an issue",`<p class="helper">Describe the fault and its location. Confirmed incident details are visible on the board. Leave out names and phone numbers.</p>
@@ -89,8 +110,8 @@ function newReport(){
   <div class="error" role="alert"></div><div class="actions end"><button type="button" class="plain" data-close>Cancel</button><button class="btn">Submit report</button></div></form>`);
   submit("#report",async data=>{
     const r=await api("/api/reports",{...data,request_key:key});
-    remember(r.code,data.title);
-    modal("Report received","Your report is in the queue",`<p>The warden will check whether it belongs to an existing repair. Save this code to follow the decision from any browser.</p><div class="ticket">${esc(r.code)}</div><div class="actions end"><button class="btn" data-track="${esc(r.code)}">Track this report</button></div>`);
+    const saved=remember(r.code,data.title);
+    modal("Report received","Your report is in the queue",`<p>The warden will check whether it belongs to an existing repair. ${saved?'Saved on this browser. Keep the code to track from another device.':'This browser could not save your report code. Copy it before closing this window.'}</p><div class="ticket">${esc(r.code)}</div><div class="actions end"><button class="btn" data-track="${esc(r.code)}">Track this report</button></div>`);
     await refresh();
   });
 }
@@ -121,7 +142,7 @@ function login(){
   main.innerHTML=hero("Warden desk","Review incoming reports, link duplicates, and publish repair updates.")+
     `<section class="panel pad narrow"><h2>Unlock the desk</h2><p class="helper">Use the project owner’s warden key. For a local demo, the key appears in the startup window.</p><form id="login" class="stack">
     <label class="field">Warden key<input type="password" name="key" required autocomplete="off"></label><div class="error" role="alert"></div><div><button class="btn">Unlock desk</button></div></form></section>`;
-  submit("#login",async d=>{warden=d.key.trim();try{const q=await api("/api/warden/queue");sessionStorage.setItem("fixonce.warden",warden);desk(q.reports);}catch(e){warden="";throw e;}});
+  submit("#login",async d=>{warden=d.key.trim();try{const q=await api("/api/warden/queue");saveSession();desk(q.reports);}catch(e){warden="";throw e;}});
 }
 function desk(reports){
   main.innerHTML=hero("Warden desk","Review incoming reports, link duplicates, and publish repair updates.",'<button class="plain" data-lock>Lock desk</button>')+
@@ -147,7 +168,7 @@ async function refresh(){
     else if(page==="warden"){
       if(!warden)return login();
       try{const q=await api("/api/warden/queue");if(ticket===loadNumber)desk(q.reports);}
-      catch(e){if(e.status!==403)throw e;warden="";sessionStorage.removeItem("fixonce.warden");login();}
+      catch(e){if(e.status!==403)throw e;warden="";saveSession();login();}
     }else boardPage();
   }catch(e){if(ticket===loadNumber)main.innerHTML=`<section class="panel pad"><h2>Couldn’t load the workspace</h2><p>${esc(e.message)}</p><button class="btn" data-refresh>Try again</button></section>`;}
 }
@@ -160,7 +181,7 @@ document.addEventListener("click",async e=>{
     else if(b.dataset.track)await showTracking(b.dataset.track);
     else if(b.hasAttribute("data-refresh"))await refresh();
     else if(b.dataset.block){block=block===b.dataset.block?"":b.dataset.block;$("#block").value=block;renderRows();}
-    else if(b.hasAttribute("data-lock")){warden="";sessionStorage.removeItem("fixonce.warden");login();}
+    else if(b.hasAttribute("data-lock")){warden="";saveSession();login();}
     else if(b.dataset.review){b.disabled=true;await api("/api/warden/reports/"+b.dataset.review+"/review",{incident_id:b.dataset.target?Number(b.dataset.target):null});await refresh();toast("Review saved.");}
   }catch(ex){b.disabled=false;toast(ex.message);}
 });
